@@ -29,7 +29,11 @@ dsh.capabilities = [tools:register, system-prompt:write]（dsh-plugin-guide/docs
 
 高影响闸默认关闭：Config.guardEnabled 默认 false，mount 时仅在显式 true 时才注册全局 tools.guard()，避免误伤日常对话。真机验证无碍后再开。
 
-真机回归：`guardEnabled` 必须声明为 volatile——宿主 `settings.update` 只接受 volatile 字段，否则面板保存抛 `Config field "guardEnabled" is not volatile`（HTTP 500）。
+真机回归（三条，均为宿主内实测，不是静态检查）：
+
+1. `guardEnabled` 必须声明为 volatile——宿主 `settings.update` 只接受 volatile 字段，否则面板保存抛 `Config field "guardEnabled" is not volatile`（HTTP 500）。
+2. 客户端 `factory` 返回的 plugin 对象必须带 `inject: ['slots']`。cordis 的 ReflectService 在未声明 inject 时读 `ctx.slots` 会抛 `cannot get property "slots" without inject`，而 apply() 里的 try/catch 会把它吞掉，外部表现是「插件已加载但左栏没有图标」。修复后真机左栏出现 ⚙ 场景路由。
+3. 面板取数必须剥服务端信封：`GET /api/config` 返回 `{ok:true, config:{...}}`、`GET /api/models` 返回 `{ok:true, models:[...]}`。按裸 `cfg.routeTable` / 裸数组解包会得到 `{}` 和「0 个模型」——真机截图复现过，现已修。
 
 ## 当前范围与未决
 
