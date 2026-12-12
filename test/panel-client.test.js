@@ -74,3 +74,13 @@ test('client.js srcDoc 三处 fetch 指向面板服务绝对地址 127.0.0.1:178
   assert.match(src, /fetch\(\s*BASE\s*\+\s*['"]\/api\/config['"]\s*,/, 'POST /api/config 未用绝对地址')
   assert.doesNotMatch(src, /fetch\(\s*['"]\/api\//, '仍有裸相对路径 fetch(/api/...)')
 })
+
+test('client.js 必须在 plugin 对象上声明 inject:["slots"]（cordis 未 inject 就取 ctx.slots 会抛错）', () => {
+  // 真机回归：宿主 cordis 的 ReflectService 在未声明 inject 时读 ctx.slots 会抛
+  // 'cannot get property "slots" without inject'；本插件 apply() 里两处 try/catch 把它
+  // 静默吞掉，表现就是"插件已加载但左栏无图标"。先例 kanban 返回 { apply, inject: [...] }、
+  // yushe 导出 { inject: ["slots"], apply }。
+  assert.match(src, /inject\s*:\s*\[[^\]]*['"]slots['"]/, 'plugin 对象必须声明 inject: ["slots"]')
+  const ret = src.slice(src.lastIndexOf('return {'))
+  assert.match(ret, /inject\s*:\s*\[[^\]]*['"]slots['"]/, 'factory 的 return 对象里必须带 inject: ["slots"]')
+})
