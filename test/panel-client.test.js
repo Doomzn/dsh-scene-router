@@ -19,6 +19,15 @@ test('client.js 用 window.__ModuleLoader__.load({id,factory:(require)=>...}) �
   assert.match(src, /return\s*\{[^}]*PanelIcon[^}]*PageComponent[^}]*\}/s, 'factory 须 return {PanelIcon,PageComponent}')
 })
 
+test('client.js 的 ModuleLoader id 必须等于包名（宿主 client-modules 按包名认领 bundle）', () => {
+  // 真机回归：曾写 id:'dsh-scene-router-panel'，与所有可用先例（yushe/kanban/workbench 用包名）不一致，
+  // 宿主 client-modules 组 combo 后按包名 require，id 不符则模块永不物化 → 左栏无图标、面板服务也不被拉起。
+  const head = src.slice(src.indexOf('__ModuleLoader__.load('))
+  const m = head.slice(0, 600).match(/\bid\s*:\s*['"]([^'"]+)['"]/)
+  assert.ok(m, '未找到 ModuleLoader id')
+  assert.equal(m[1], 'dsh-scene-router', 'ModuleLoader id 必须是包名 dsh-scene-router')
+})
+
 test('client.js 注册 sidebar.panellist 与 main 两个 slot（PANEL_ID/场景路由/order 20）', () => {
   assert.match(src, /PANEL_ID\s*=\s*['"]dsh-scene-router:settings['"]/, 'PANEL_ID 错误')
   assert.match(src, /ctx\.slots\.inject\(['"]sidebar\.panellist['"]\s*,/, '缺 sidebar.panellist inject')
