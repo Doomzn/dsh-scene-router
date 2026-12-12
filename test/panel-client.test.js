@@ -75,6 +75,117 @@ test('client.js srcDoc 三处 fetch 指向面板服务绝对地址 127.0.0.1:178
   assert.doesNotMatch(src, /fetch\(\s*['"]\/api\//, '仍有裸相对路径 fetch(/api/...)')
 })
 
+/**
+ * 真机回归（m05506 截图）：面板顶部显示「模型列表已加载（0 个）」、两张表都是 {}，
+ * 但服务端实测 GET /api/config 返回 {ok:true,config:{...11 场景}}、GET /api/models 返回
+ * {ok:true,models:[...24]}。原因是内联脚本按裸 config / 裸数组解包，没剥外层信封。
+ * 这条测试不只看源码文本：它把 PANEL_HTML 里的 <script> 抠出来，用假 DOM + 假 fetch
+ * 真跑一遍 loadConfig()/loadModels()，喂的就是服务端真实信封形状。
+ */
+function extractPanelScript() {
+  const start = src.indexOf('var PANEL_HTML = ')
+  assert.ok(start >= 0, '未找到 PANEL_HTML 定义')
+  const openTick = src.indexOf('`', start)
+  const closeTick = src.lastIndexOf('`')
+  assert.ok(openTick > 0 && closeTick > openTick, 'PANEL_HTML 模板字符串未闭合')
+  const html = src.slice(openTick + 1, closeTick)
+  const m = html.match(/<script>([\s\S]*?)<\/script>/)
+  assert.ok(m, 'PANEL_HTML 里没有内联 <script>')
+  return m[1]
+}
+
+function makeDom() {
+  const nodes = new Map()
+  function node(id) {
+    if (!nodes.has(id)) {
+      nodes.set(id, {
+        id,
+        value: '',
+        textContent: '',
+        className: '',
+        innerHTML: '',
+        checked: false,
+        children: [],
+        listeners: {},
+        appendChild(child) { this.children.push(child) },
+        addEventListener(name, fn) { this.listeners[name] = fn }
+      })
+    }
+    return nodes.get(id)
+  }
+  return {
+    nodes,
+    document: {
+      getElementById: node,
+      createElement: () => ({ value: '' }),
+      addEventListener(name, fn) { node('__document__').listeners[name] = fn }
+    }
+  }
+}
+
+async function runPanel(payloadByPath) {
+  const script = extractPanelScript()
+  const dom = makeDom()
+  const calls = []
+  const fetchStub = (url, init) => {
+    calls.push({ url, init })
+    const path = String(url).replace(/^https?:\/\/127\.0\.0\.1:17866/, '')
+    const body = payloadByPath[path]
+    if (body === undefined) return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+    return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) })
+  }
+  // eslint-disable-next-line no-new-func
+  new Function('document', 'fetch', script)(dom.document, fetchStub)
+  const boot = dom.document.getElementById('__document__').listeners.DOMContentLoaded
+  assert.ok(typeof boot === 'function', '面板脚本未注册 DOMContentLoaded 引导')
+  boot()
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
+  return { dom, calls }
+}
+
+test('面板真跑：服务端 {ok,config} 信封必须剥开回填两张表（真机曾显示 {}）', async () => {
+  const routeTable = { version: 1, routes: { office: { provider: 'workbuddy', model: 'hy4flash-free' } } }
+  const quotaTable = { pools: { qwen: { members: ['a', 'b'] } } }
+  const { dom } = await runPanel({
+    '/api/config': { ok: true, config: { routeTable, quotaTable, guardEnabled: true } },
+    '/api/models': { ok: true, models: ['qwen/qwen3.8-flash-next', 'workbuddy/hy4flash-free'] }
+  })
+  const routeValue = dom.document.getElementById('routeTable').value
+  const quotaValue = dom.document.getElementById('quotaTable').value
+  assert.notEqual(routeValue.trim(), '{}', '路由表被回填成 {} —— 没有剥 {ok,config} 信封')
+  assert.deepEqual(JSON.parse(routeValue), routeTable, '路由表内容与 /api/config 的 config.routeTable 不一致')
+  assert.deepEqual(JSON.parse(quotaValue), quotaTable, '配额轮换表内容不一致')
+  assert.equal(dom.document.getElementById('guardEnabled').checked, true, 'guardEnabled 未回填')
+})
+
+test('面板真跑：服务端 {ok,models} 信封必须剥开填 datalist（真机曾显示 0 个）', async () => {
+  const models = ['qwen/qwen3.8-flash-next', 'workbuddy/hy4flash-free', 'trae/deepseek-v4.1-flash']
+  const { dom } = await runPanel({
+    '/api/config': { ok: true, config: { routeTable: {}, quotaTable: {}, guardEnabled: false } },
+    '/api/models': { ok: true, models }
+  })
+  const dl = dom.document.getElementById('modelOptions')
+  assert.equal(dl.children.length, models.length, 'datalist 选项数应等于 models 数，实际 ' + dl.children.length)
+  assert.deepEqual(dl.children.map((c) => c.value), models, 'datalist 选项值与 /api/models 不一致')
+  assert.match(dom.document.getElementById('msg').textContent, new RegExp(String(models.length)), '提示里的模型数应为 ' + models.length)
+})
+
+test('面板真跑：POST /api/config 发出的 body 是 {routeTable,quotaTable,guardEnabled} 三键', async () => {
+  const { dom, calls } = await runPanel({
+    '/api/config': { ok: true, config: { routeTable: { routes: {} }, quotaTable: {}, guardEnabled: false } },
+    '/api/models': { ok: true, models: [] }
+  })
+  dom.document.getElementById('routeTable').value = '{"routes":{"x":1}}'
+  dom.document.getElementById('quotaTable').value = '{"pools":{}}'
+  dom.document.getElementById('guardEnabled').checked = true
+  dom.document.getElementById('save').listeners.click()
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
+  const post = calls.filter((c) => c.init && c.init.method === 'POST').pop()
+  assert.ok(post, '点保存没有发出 POST /api/config')
+  const sent = JSON.parse(post.init.body)
+  assert.deepEqual(sent, { routeTable: { routes: { x: 1 } }, quotaTable: { pools: {} }, guardEnabled: true })
+})
+
 test('client.js 必须在 plugin 对象上声明 inject:["slots"]（cordis 未 inject 就取 ctx.slots 会抛错）', () => {
   // 真机回归：宿主 cordis 的 ReflectService 在未声明 inject 时读 ctx.slots 会抛
   // 'cannot get property "slots" without inject'；本插件 apply() 里两处 try/catch 把它
