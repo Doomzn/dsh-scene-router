@@ -1,0 +1,99 @@
+# DSH 场景模型路由：insert 注册插件 + 组合层默认路由表。
+# 默认表由主人 2026-12-12 授权按能力分配；用户层可用 /scene-router set <scene> <provider> <model> 逐项覆盖，无需改本文件。
+- insert:
+    - id: dsh-scene-router
+      name: dsh-scene-router
+
+- id: dsh-scene-router
+  config:
+    routeTable:
+      version: 1
+      routes:
+        local-docs:
+          provider: magpie
+          model: qwenwork/frontier-1
+          reasoningEffort: null
+          fallbacks:
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+            - { provider: workbuddy, model: hy4flash-free, reasoningEffort: null }
+            - { provider: workbuddy, model: deepseek-v4.1-flash, reasoningEffort: null }
+        office:
+          provider: workbuddy
+          model: hy4flash-free
+          reasoningEffort: null
+          fallbacks:
+            - { provider: workbuddy, model: glm-5.3-flash, reasoningEffort: null }
+            - { provider: workbuddy, model: deepseek-v4.1-flash, reasoningEffort: null }
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+        data-analysis:
+          provider: workbuddy
+          model: deepseek-v4.1-flash
+          reasoningEffort: null
+          fallbacks:
+            - { provider: workbuddy, model: glm-5.3-flash, reasoningEffort: null }
+            - { provider: minimax3, model: MiniMax-M4, reasoningEffort: null }
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+        code:
+          provider: workbuddy
+          model: deepseek-v4.1-flash
+          reasoningEffort: null
+          fallbacks:
+            - { provider: workbuddy, model: glm-5.3-flash, reasoningEffort: null }
+            - { provider: minimax3, model: MiniMax-M4, reasoningEffort: null }
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+        architecture:
+          provider: minimax3
+          model: MiniMax-M4
+          reasoningEffort: null
+          fallbacks: []
+        vision:
+          provider: qwen
+          model: qwen3.8-flash-next
+          reasoningEffort: null
+          fallbacks:
+            - { provider: qwen, model: Qwen4-35B-A3B, reasoningEffort: null }
+            - { provider: magpie, model: qwenwork/frontier-1, reasoningEffort: null }
+            - { provider: minimax3, model: MiniMax-M3.1-Flash, reasoningEffort: null }
+        cad:
+          provider: workbuddy
+          model: glm-5.3-flash
+          reasoningEffort: null
+          fallbacks:
+            - { provider: workbuddy, model: deepseek-v4.1-flash, reasoningEffort: null }
+            - { provider: magpie, model: qwenwork/frontier-1, reasoningEffort: null }
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+        research:
+          provider: magpie
+          model: qwenwork/frontier-1
+          reasoningEffort: null
+          fallbacks:
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+            - { provider: workbuddy, model: hy4flash-free, reasoningEffort: null }
+            - { provider: workbuddy, model: deepseek-v4.1-flash, reasoningEffort: null }
+        web:
+          provider: workbuddy
+          model: hy4flash-free
+          reasoningEffort: null
+          fallbacks:
+            - { provider: workbuddy, model: glm-5.3-flash, reasoningEffort: null }
+            - { provider: qwen, model: qwen3.8-flash-next, reasoningEffort: null }
+            - { provider: minimax3, model: MiniMax-M3.1-Flash, reasoningEffort: null }
+        writing:
+          provider: qwen
+          model: qwen3.8-flash-next
+          reasoningEffort: null
+          fallbacks:
+            - { provider: magpie, model: qwenwork/frontier-1, reasoningEffort: null }
+            - { provider: workbuddy, model: hy4flash-free, reasoningEffort: null }
+            - { provider: workbuddy, model: deepseek-v4.1-flash, reasoningEffort: null }
+        general:
+          provider: workbuddy
+          model: hy4flash-free
+          reasoningEffort: null
+          fallbacks: []
+
+# Browser-side panel bundle (dsh.client platform=web): the ./client subpath of
+# this package, with an id distinct from the node-half insert above.
+- insert:
+    - id: scene-router-panel
+      name: dsh-scene-router/client
