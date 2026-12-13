@@ -98,18 +98,25 @@ function makeDom() {
   const nodes = new Map()
   function node(id) {
     if (!nodes.has(id)) {
-      nodes.set(id, {
+      const el = {
         id,
         value: '',
         textContent: '',
         className: '',
-        innerHTML: '',
         checked: false,
         children: [],
         listeners: {},
-        appendChild(child) { this.children.push(child) },
+        appendChild(child) { this.children.push(child); return child },
         addEventListener(name, fn) { this.listeners[name] = fn }
+      }
+      // 真 DOM 里 host.innerHTML = '' 会清空子节点；假 DOM 若只存字符串，
+      // renderScenes 重渲染就会把新行叠在旧行后面（一键填入后断言会读到旧行）。
+      let html = ''
+      Object.defineProperty(el, 'innerHTML', {
+        get() { return html },
+        set(v) { html = String(v); if (html === '') this.children.length = 0 }
       })
+      nodes.set(id, el)
     }
     return nodes.get(id)
   }
@@ -117,7 +124,24 @@ function makeDom() {
     nodes,
     document: {
       getElementById: node,
-      createElement: () => ({ value: '' }),
+      // 场景表是脚本用 createElement 现搭的（div/span/input），假 DOM 得给齐最小外壳，
+      // 否则 renderScenes 一碰 appendChild 就抛，面板只能停在「正在读取配置…」。
+      createElement(tag) {
+        return {
+          tag,
+          value: '',
+          textContent: '',
+          className: '',
+          innerHTML: '',
+          title: '',
+          placeholder: '',
+          checked: false,
+          children: [],
+          listeners: {},
+          appendChild(child) { this.children.push(child); return child },
+          addEventListener(name, fn) { this.listeners[name] = fn }
+        }
+      },
       addEventListener(name, fn) { node('__document__').listeners[name] = fn }
     }
   }
@@ -175,7 +199,8 @@ test('面板真跑：POST /api/config 发出的 body 是 {routeTable,quotaTable,
     '/api/config': { ok: true, config: { routeTable: { routes: {} }, quotaTable: {}, guardEnabled: false } },
     '/api/models': { ok: true, models: [] }
   })
-  dom.document.getElementById('routeTable').value = '{"routes":{"x":1}}'
+  const routeTable = { version: 2, routes: { code: { provider: 'qwen', model: 'q3' } } }
+  dom.document.getElementById('routeTable').value = JSON.stringify(routeTable)
   dom.document.getElementById('quotaTable').value = '{"pools":{}}'
   dom.document.getElementById('guardEnabled').checked = true
   dom.document.getElementById('save').listeners.click()
@@ -183,7 +208,91 @@ test('面板真跑：POST /api/config 发出的 body 是 {routeTable,quotaTable,
   const post = calls.filter((c) => c.init && c.init.method === 'POST').pop()
   assert.ok(post, '点保存没有发出 POST /api/config')
   const sent = JSON.parse(post.init.body)
-  assert.deepEqual(sent, { routeTable: { routes: { x: 1 } }, quotaTable: { pools: {} }, guardEnabled: true })
+  assert.deepEqual(sent, { routeTable, quotaTable: { pools: {} }, guardEnabled: true })
+})
+
+test('面板真跑：provider/model 两栏都空的场景必须从路由表里剔掉（否则服务端 400）', async () => {
+  const { dom, calls } = await runPanel({
+    '/api/config': {
+      ok: true,
+      config: {
+        routeTable: {
+          version: 1,
+          routes: {
+            code: { provider: 'qwen', model: 'q3' },
+            office: { provider: 'workbuddy', model: 'hy4flash-free' }
+          }
+        },
+        quotaTable: {},
+        guardEnabled: false
+      }
+    },
+    '/api/models': { ok: true, models: ['qwen/q3'] }
+  })
+  // 模拟主人把「办公」这一行的 provider 与 model 都清空
+  const sceneInputs = dom.document.getElementById('sceneList').children
+    .filter((c) => c.className === 'scene')
+    .map((c) => c.children.filter((x) => x.tag === 'input'))
+  const officeRow = sceneInputs[1]
+  officeRow[0].value = ''
+  officeRow[0].listeners.input()
+  officeRow[1].value = ''
+  officeRow[1].listeners.input()
+  const raw = JSON.parse(dom.document.getElementById('routeTable').value)
+  assert.deepEqual(Object.keys(raw.routes), ['code'], '空行没被剔掉：' + Object.keys(raw.routes).join(','))
+  assert.equal(raw.routes.code.provider, 'qwen', '有值的行被误删')
+
+  dom.document.getElementById('save').listeners.click()
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
+  const post = calls.filter((c) => c.init && c.init.method === 'POST').pop()
+  assert.ok(post, '点保存没有发出 POST /api/config')
+  const sent = JSON.parse(post.init.body)
+  assert.deepEqual(Object.keys(sent.routeTable.routes), ['code'], 'POST 里仍带着空行')
+})
+
+test('面板真跑：快速填充把 provider/model 一键写进选中的场景并标记未保存', async () => {
+  const { dom } = await runPanel({
+    '/api/config': {
+      ok: true,
+      config: {
+        routeTable: { version: 1, routes: { code: { provider: 'qwen', model: 'q3' } } },
+        quotaTable: {},
+        guardEnabled: false
+      }
+    },
+    '/api/models': { ok: true, models: ['qwen/q3', 'workbuddy/hy4flash-free'] }
+  })
+  // 场景下拉必须由脚本填满（否则主人选不了目标场景）
+  const scenePick = dom.document.getElementById('scenePick')
+  assert.ok(scenePick.children.length >= 11, '场景下拉只有 ' + scenePick.children.length + ' 项')
+  assert.equal(scenePick.children[0].value, 'local-docs', '场景下拉第一项应是 local-docs')
+  assert.doesNotMatch(dom.document.getElementById('footHint').innerHTML, /dot/, '初始不应显示未保存黄点')
+
+  dom.document.getElementById('provider').value = 'workbuddy'
+  dom.document.getElementById('model').value = 'hy4flash-free'
+  scenePick.value = 'office'
+  dom.document.getElementById('applyModel').listeners.click()
+
+  const raw = JSON.parse(dom.document.getElementById('routeTable').value)
+  assert.deepEqual(raw.routes.office, { provider: 'workbuddy', model: 'hy4flash-free', fallbacks: [] }, '一键填入没写进 office')
+  assert.equal(raw.routes.code.provider, 'qwen', '一键填入误改了别的场景')
+  const officeRow = dom.document.getElementById('sceneList').children
+    .filter((c) => c.className === 'scene')[1]
+    .children.filter((x) => x.tag === 'input')
+  assert.equal(officeRow[0].value, 'workbuddy', '左侧行没跟着刷新')
+  assert.match(dom.document.getElementById('footHint').innerHTML, /dot/, '未保存应显示黄点')
+})
+
+test('面板真跑：保存成功后底部提示回到干净状态', async () => {
+  const { dom } = await runPanel({
+    '/api/config': { ok: true, config: { routeTable: { routes: {} }, quotaTable: {}, guardEnabled: false } },
+    '/api/models': { ok: true, models: [] }
+  })
+  dom.document.getElementById('guardEnabled').listeners.change()
+  assert.match(dom.document.getElementById('footHint').innerHTML, /dot/, '改守卫应标记未保存')
+  dom.document.getElementById('save').listeners.click()
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0))
+  assert.equal(dom.document.getElementById('footHint').textContent, '已保存', '保存后底部提示应为已保存')
 })
 
 test('client.js 必须在 plugin 对象上声明 inject:["slots"]（cordis 未 inject 就取 ctx.slots 会抛错）', () => {
