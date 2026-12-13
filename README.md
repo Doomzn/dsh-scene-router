@@ -66,6 +66,8 @@ P1：骨架 + 路由表读写 + 命令初版（37/37）。P2：route_for 工具 
 - 面板与路由共用同一份 settings，不另存：`routeTable` / `quotaTable` / `guardEnabled` 都在本插件命名空间。保存时三块**合成一次 `update`**，避免某块被宿主拒写时留下半截配置。
 - 模型下拉读当前 profile 的真实目录：先 `llm.listProviders/listModels`，缺凭据返回空时再从 settings 的 `llm-pi-ai` providers 兜底；下拉与手填并存。
 - 面板只写配置，绝不写运行态 `quotaState`。
+- 面板布局：左列「场景与模型」逐行给 provider / model 输入 + 回退链 chip；右列自上而下是守卫开关、快速填充（模型 datalist + provider/model 两栏 + 场景下拉 + 「填入该场景」）、配额轮换表。快速填充让常见改法不用手改 JSON。
+- 底部固定条是状态区：任一输入改动即打黄点「有未保存的改动」，保存成功后回到「已保存」。
 - 隔离 profile 真机验证（端口 17866）：11 场景表读回完整、5 个真实模型、POST 带斜杠模型 id（`magpie/qwenwork/frontier-1`）写入成功、quotaTable 读回一致、`/api/debug` 已移除回 404。面板 UI 的实际点开渲染未验证（agent-browser socket 目录受 ACL 限制），如实标受阻。
 
 ## 真机配置数据验证
@@ -84,4 +86,4 @@ P1：骨架 + 路由表读写 + 命令初版（37/37）。P2：route_for 工具 
 - `lib/decision.js` — 派活决策 + 失败码分类（回退选 A）
 - `lib/guard.js` — 高影响闸纯逻辑（local-docs/office 拦截 decision）
 - `lib/ledger.js` — 分派账本数据结构 + badgeText
-- `test/*.test.js` — 117 项测试（P1–P6 契约接线 92 + 配额轮换 25；static≠runtime）
+- `test/*.test.js` — 154 项测试（P1–P6 契约接线 + 配额轮换 + 面板真跑行为；static≠runtime）
