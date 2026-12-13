@@ -1,7 +1,7 @@
 /**
  * Task 4 客户端面板测试：源码文本校验型（不执行浏览器/React 代码）。
  * 读 lib/client.js 源字符串，断言 ModuleLoader / slot 注册 / iframe srcDoc /
- * error boundary / 三端点 / 三块编辑区 / datalist / iframe sandbox 全部就位。
+ * error boundary / 三端点 / 三块编辑区 / provider-model 下拉 / iframe sandbox 全部就位。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -58,13 +58,16 @@ test('client.js 覆盖 GET /api/config、GET /api/models、POST /api/config 三�
   assert.ok(catches.length >= 3, '三处 fetch 都要 catch，实际 ' + catches.length)
 })
 
-test('client.js srcDoc 含三块编辑区（routeTable/quotaTable/guardEnabled）与 model datalist', () => {
+test('client.js srcDoc 含三块编辑区（routeTable/quotaTable/guardEnabled）与 provider/model 下拉', () => {
   assert.match(src, /routeTable[\s\S]*quotaTable[\s\S]*guardEnabled/, 'srcDoc 三块编辑区不齐')
   assert.match(src, /<textarea[^>]*routeTable/, '缺 routeTable 编辑区')
   assert.match(src, /<textarea[^>]*quotaTable/, '缺 quotaTable 编辑区')
   assert.match(src, /id="guardEnabled"/, '缺 guardEnabled 开关')
-  assert.match(src, /<datalist[^>]*>/, '缺 datalist')
-  assert.match(src, /<\/datalist>/, 'datalist 未闭合')
+  // 主人 m05648：不要手写，尽量选。provider / model 必须是 <select>，不能再是 input+datalist。
+  assert.match(src, /<select id="provider"[^>]*>/, '快速填充的 provider 应是 select')
+  assert.match(src, /<select id="model"[^>]*>/, '快速填充的 model 应是 select')
+  assert.doesNotMatch(src, /<datalist/, '不应再有 datalist（改成下拉了）')
+  assert.doesNotMatch(src, /id="modelPick"/, '不应再有一行手打 provider/model 的输入框')
 })
 
 test('client.js srcDoc 三处 fetch 指向面板服务绝对地址 127.0.0.1:17866，无裸相对 /api', () => {
@@ -127,12 +130,11 @@ function makeDom() {
       // 场景表是脚本用 createElement 现搭的（div/span/input），假 DOM 得给齐最小外壳，
       // 否则 renderScenes 一碰 appendChild 就抛，面板只能停在「正在读取配置…」。
       createElement(tag) {
-        return {
+        const el = {
           tag,
           value: '',
           textContent: '',
           className: '',
-          innerHTML: '',
           title: '',
           placeholder: '',
           checked: false,
@@ -141,6 +143,14 @@ function makeDom() {
           appendChild(child) { this.children.push(child); return child },
           addEventListener(name, fn) { this.listeners[name] = fn }
         }
+        // 下拉是 setOptions 每次先 innerHTML='' 再逐个 appendChild 重建的；
+        // 假 DOM 若不清 children，选一次 provider 就会把选项叠成一长串。
+        let html = ''
+        Object.defineProperty(el, 'innerHTML', {
+          get() { return html },
+          set(v) { html = String(v); if (html === '') this.children.length = 0 }
+        })
+        return el
       },
       addEventListener(name, fn) { node('__document__').listeners[name] = fn }
     }
@@ -182,16 +192,52 @@ test('面板真跑：服务端 {ok,config} 信封必须剥开回填两张表（�
   assert.equal(dom.document.getElementById('guardEnabled').checked, true, 'guardEnabled 未回填')
 })
 
-test('面板真跑：服务端 {ok,models} 信封必须剥开填 datalist（真机曾显示 0 个）', async () => {
+test('面板真跑：服务端 {ok,models} 信封必须剥开填进 provider/model 下拉（真机曾显示 0 个）', async () => {
   const models = ['qwen/qwen3.8-flash-next', 'workbuddy/hy4flash-free', 'trae/deepseek-v4.1-flash']
   const { dom } = await runPanel({
     '/api/config': { ok: true, config: { routeTable: {}, quotaTable: {}, guardEnabled: false } },
     '/api/models': { ok: true, models }
   })
-  const dl = dom.document.getElementById('modelOptions')
-  assert.equal(dl.children.length, models.length, 'datalist 选项数应等于 models 数，实际 ' + dl.children.length)
-  assert.deepEqual(dl.children.map((c) => c.value), models, 'datalist 选项值与 /api/models 不一致')
+  const providers = dom.document.getElementById('provider').children.map((c) => c.value)
+  assert.deepEqual(providers, ['qwen', 'trae', 'workbuddy'], 'provider 下拉应来自 /api/models，实际 ' + JSON.stringify(providers))
+  assert.deepEqual(
+    dom.document.getElementById('model').children.map((c) => c.value),
+    ['qwen3.8-flash-next'],
+    'model 下拉应只列当前 provider 的模型'
+  )
   assert.match(dom.document.getElementById('msg').textContent, new RegExp(String(models.length)), '提示里的模型数应为 ' + models.length)
+})
+
+test('面板真跑：模型名自带斜杠时只在第一个斜杠处切分（qwenwork/frontier-1 不能切坏）', async () => {
+  const { dom } = await runPanel({
+    '/api/config': { ok: true, config: { routeTable: {}, quotaTable: {}, guardEnabled: false } },
+    '/api/models': { ok: true, models: ['magpie/qwenwork/frontier-1'] }
+  })
+  assert.deepEqual(dom.document.getElementById('provider').children.map((c) => c.value), ['magpie'], 'provider 应为 magpie')
+  assert.deepEqual(
+    dom.document.getElementById('model').children.map((c) => c.value),
+    ['qwenwork/frontier-1'],
+    'model 应保留 qwenwork/frontier-1 的斜杠'
+  )
+})
+
+test('面板真跑：切换 provider 后 model 下拉跟着换，并自动落到该 provider 的第一个模型', async () => {
+  const { dom } = await runPanel({
+    '/api/config': {
+      ok: true,
+      config: { routeTable: { version: 1, routes: { office: { provider: 'qwen', model: 'q3' } } }, quotaTable: {}, guardEnabled: false }
+    },
+    '/api/models': { ok: true, models: ['qwen/q3', 'qwen/q4', 'workbuddy/hy4flash-free'] }
+  })
+  const pick = dom.document.getElementById('provider')
+  pick.value = 'workbuddy'
+  pick.listeners.change()
+  assert.deepEqual(
+    dom.document.getElementById('model').children.map((c) => c.value),
+    ['hy4flash-free'],
+    '切到 workbuddy 后 model 下拉应只剩 workbuddy 的模型'
+  )
+  assert.equal(dom.document.getElementById('model').value, 'hy4flash-free', 'model 应自动落到第一个可用模型')
 })
 
 test('面板真跑：POST /api/config 发出的 body 是 {routeTable,quotaTable,guardEnabled} 三键', async () => {
@@ -229,15 +275,16 @@ test('面板真跑：provider/model 两栏都空的场景必须从路由表里�
     },
     '/api/models': { ok: true, models: ['qwen/q3'] }
   })
-  // 模拟主人把「办公」这一行的 provider 与 model 都清空
-  const sceneInputs = dom.document.getElementById('sceneList').children
+  // 模拟主人把「办公」这一行的 provider 与 model 都清空（行内是下拉，走 change）
+  const sceneRows = dom.document.getElementById('sceneList').children
     .filter((c) => c.className === 'scene')
-    .map((c) => c.children.filter((x) => x.tag === 'input'))
-  const officeRow = sceneInputs[1]
+    .map((c) => c.children.filter((x) => x.tag === 'select'))
+  const officeRow = sceneRows[1]
+  assert.equal(officeRow.length, 2, '每个场景行应有 provider 与 model 两个下拉')
   officeRow[0].value = ''
-  officeRow[0].listeners.input()
+  officeRow[0].listeners.change()
   officeRow[1].value = ''
-  officeRow[1].listeners.input()
+  officeRow[1].listeners.change()
   const raw = JSON.parse(dom.document.getElementById('routeTable').value)
   assert.deepEqual(Object.keys(raw.routes), ['code'], '空行没被剔掉：' + Object.keys(raw.routes).join(','))
   assert.equal(raw.routes.code.provider, 'qwen', '有值的行被误删')
@@ -268,7 +315,9 @@ test('面板真跑：快速填充把 provider/model 一键写进选中的场景�
   assert.equal(scenePick.children[0].value, 'local-docs', '场景下拉第一项应是 local-docs')
   assert.doesNotMatch(dom.document.getElementById('footHint').innerHTML, /dot/, '初始不应显示未保存黄点')
 
-  dom.document.getElementById('provider').value = 'workbuddy'
+  const providerPick = dom.document.getElementById('provider')
+  providerPick.value = 'workbuddy'
+  providerPick.listeners.change()
   dom.document.getElementById('model').value = 'hy4flash-free'
   scenePick.value = 'office'
   dom.document.getElementById('applyModel').listeners.click()
@@ -278,7 +327,7 @@ test('面板真跑：快速填充把 provider/model 一键写进选中的场景�
   assert.equal(raw.routes.code.provider, 'qwen', '一键填入误改了别的场景')
   const officeRow = dom.document.getElementById('sceneList').children
     .filter((c) => c.className === 'scene')[1]
-    .children.filter((x) => x.tag === 'input')
+    .children.filter((x) => x.tag === 'select')
   assert.equal(officeRow[0].value, 'workbuddy', '左侧行没跟着刷新')
   assert.match(dom.document.getElementById('footHint').innerHTML, /dot/, '未保存应显示黄点')
 })

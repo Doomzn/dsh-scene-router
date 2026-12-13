@@ -64,9 +64,11 @@ P1：骨架 + 路由表读写 + 命令初版（37/37）。P2：route_for 工具 
 - 面板服务 `lib/server.js`：只绑 `127.0.0.1:17866`，三端点 `GET /api/config`、`GET /api/models`、`POST /api/config`，另对 `OPTIONS` 回 204 并带 CORS 头（iframe 是 about:srcdoc 源，必须放行）。
 - 服务端启动是 best-effort：`createPanelServer` 是 async，端口占用以 rejection 形式抛出，入口用 `.catch()` 记 warn，绝不拖垮 profile。
 - 面板与路由共用同一份 settings，不另存：`routeTable` / `quotaTable` / `guardEnabled` 都在本插件命名空间。保存时三块**合成一次 `update`**，避免某块被宿主拒写时留下半截配置。
-- 模型下拉读当前 profile 的真实目录：先 `llm.listProviders/listModels`，缺凭据返回空时再从 settings 的 `llm-pi-ai` providers 兜底；下拉与手填并存。
+- 模型下拉读当前 profile 的真实目录：先 `llm.listProviders/listModels`，缺凭据返回空时再从 settings 的 `llm-pi-ai` providers 兜底。目录非空时 provider / model **只给下拉选**，不给手打；目录为空（没凭据、取数失败）才退回输入框，免得彻底改不了。
 - 面板只写配置，绝不写运行态 `quotaState`。
-- 面板布局：左列「场景与模型」逐行给 provider / model 输入 + 回退链 chip；右列自上而下是守卫开关、快速填充（模型 datalist + provider/model 两栏 + 场景下拉 + 「填入该场景」）、配额轮换表。快速填充让常见改法不用手改 JSON。
+- 面板布局：左列「场景与模型」逐行是 provider / model 两个下拉 + 回退链 chip；右列自上而下是守卫开关、快速填充（provider 下拉 → model 下拉联动 + 场景下拉 + 「填入该场景」）、配额轮换表。常见改法全部靠选，不用手打、也不用改 JSON。
+- 模型目录形如 `qwen/qwen3.8-flash-next`、`magpie/qwenwork/frontier-1`，**只在第一个斜杠处切分** provider 与 model；否则 `qwenwork/frontier-1` 会被切坏。
+- 当前值不在目录里时（换过号、目录缺凭据）仍保留为「当前」选项，不因一次渲染把已存配置抹掉。
 - 底部固定条是状态区：任一输入改动即打黄点「有未保存的改动」，保存成功后回到「已保存」。
 - 隔离 profile 真机验证（端口 17866）：11 场景表读回完整、5 个真实模型、POST 带斜杠模型 id（`magpie/qwenwork/frontier-1`）写入成功、quotaTable 读回一致、`/api/debug` 已移除回 404。面板 UI 的实际点开渲染未验证（agent-browser socket 目录受 ACL 限制），如实标受阻。
 
